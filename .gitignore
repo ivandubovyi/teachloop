@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -40,5 +41,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# waitlist emails (local Excel store)
+# waitlist emails (local Excel / CSV store — synced to private GitHub Gist)
 /data/waitlist.xlsx
+/data/waitlist.csv

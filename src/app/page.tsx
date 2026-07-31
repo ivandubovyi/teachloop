@@ -100,7 +100,7 @@ export default function Home() {
             height: "min(1250px, 84vw)",
             aspectRatio: "1 / 1",
             left: "50%",
-            top: "47%",
+            top: "58%",
             border: "1.2px dashed rgba(16,16,20,0.08)",
           }}
         >
@@ -131,7 +131,7 @@ export default function Home() {
             height: "min(760px, 56vw)",
             aspectRatio: "1 / 1",
             left: "50%",
-            top: "47%",
+            top: "58%",
             border: "1.2px dashed rgba(16,16,20,0.08)",
           }}
         >
@@ -156,7 +156,7 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="relative z-10 mx-auto flex w-full max-w-[720px] flex-col items-center px-6 py-[72px] sm:py-[84px]">
+      <div className="relative z-10 mx-auto flex w-full max-w-[720px] flex-col items-center px-6 pb-[72px] pt-[140px] sm:pb-[84px] sm:pt-[168px]">
         <div
           className="rise-in inline-flex items-center gap-[10px] rounded-full"
           style={{
