@@ -19,6 +19,17 @@ type WaitlistResult = {
   joinedAt: string;
 };
 
+let writeChain: Promise<void> = Promise.resolve();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(task, task);
+  writeChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 function parseCsv(content: string): WaitlistEntry[] {
   const lines = content
     .split(/\r?\n/)
@@ -31,11 +42,19 @@ function parseCsv(content: string): WaitlistEntry[] {
     const line = lines[i];
     if (i === 0 && /^email,/i.test(line)) continue;
 
-    const match = line.match(/^"?([^",]+)"?,(.+)$/);
-    if (!match) continue;
+    const comma = line.indexOf(",");
+    if (comma === -1) continue;
 
-    const email = match[1].trim().toLowerCase();
-    const joinedAt = match[2].trim().replace(/^"|"$/g, "");
+    const email = line
+      .slice(0, comma)
+      .trim()
+      .replace(/^"|"$/g, "")
+      .toLowerCase();
+    const joinedAt = line
+      .slice(comma + 1)
+      .trim()
+      .replace(/^"|"$/g, "");
+
     if (email) entries.push({ email, joinedAt });
   }
 
@@ -48,6 +67,23 @@ function toCsv(entries: WaitlistEntry[]): string {
     ...entries.map((entry) => `${entry.email},${entry.joinedAt}`),
   ];
   return `${rows.join("\n")}\n`;
+}
+
+function mergeEntries(...groups: WaitlistEntry[][]): WaitlistEntry[] {
+  const byEmail = new Map<string, WaitlistEntry>();
+
+  for (const group of groups) {
+    for (const entry of group) {
+      const existing = byEmail.get(entry.email);
+      if (!existing || entry.joinedAt < existing.joinedAt) {
+        byEmail.set(entry.email, entry);
+      }
+    }
+  }
+
+  return [...byEmail.values()].sort((a, b) =>
+    a.joinedAt.localeCompare(b.joinedAt),
+  );
 }
 
 async function writeLocalFiles(entries: WaitlistEntry[]): Promise<void> {
@@ -67,7 +103,7 @@ async function writeLocalFiles(entries: WaitlistEntry[]): Promise<void> {
   await workbook.xlsx.writeFile(WAITLIST_XLSX);
 }
 
-async function readLocalEntries(): Promise<WaitlistEntry[] | null> {
+async function readLocalEntries(): Promise<WaitlistEntry[]> {
   try {
     const csv = await fs.readFile(WAITLIST_CSV, "utf8");
     return parseCsv(csv);
@@ -92,7 +128,7 @@ async function readLocalEntries(): Promise<WaitlistEntry[] | null> {
     });
     return entries;
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -101,15 +137,14 @@ function gistConfigured(): boolean {
 }
 
 async function fetchGistEntries(): Promise<WaitlistEntry[]> {
-  if (!gistConfigured()) {
-    throw new Error("GitHub Gist is not configured");
-  }
+  if (!gistConfigured()) return [];
 
   const res = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${GITHUB_TOKEN}`,
       "X-GitHub-Api-Version": "2022-11-28",
+      "Cache-Control": "no-cache",
     },
     cache: "no-store",
   });
@@ -126,9 +161,7 @@ async function fetchGistEntries(): Promise<WaitlistEntry[]> {
 }
 
 async function saveGistEntries(entries: WaitlistEntry[]): Promise<void> {
-  if (!gistConfigured()) {
-    throw new Error("GitHub Gist is not configured");
-  }
+  if (!gistConfigured()) return;
 
   const res = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
     method: "PATCH",
@@ -153,47 +186,55 @@ async function saveGistEntries(entries: WaitlistEntry[]): Promise<void> {
 }
 
 async function loadEntries(): Promise<WaitlistEntry[]> {
+  const local = await readLocalEntries();
+
+  let remote: WaitlistEntry[] = [];
   if (gistConfigured()) {
-    const entries = await fetchGistEntries();
-    await writeLocalFiles(entries);
-    return entries;
+    try {
+      remote = await fetchGistEntries();
+    } catch (error) {
+      console.error("Failed to read waitlist gist; using local sheet", error);
+    }
   }
 
-  const local = await readLocalEntries();
-  if (local) return local;
-
-  const empty: WaitlistEntry[] = [];
-  await writeLocalFiles(empty);
-  return empty;
+  return mergeEntries(local, remote);
 }
 
 async function persistEntries(entries: WaitlistEntry[]): Promise<void> {
   await writeLocalFiles(entries);
-  if (gistConfigured()) {
+  try {
     await saveGistEntries(entries);
+  } catch (error) {
+    console.error("Failed to sync waitlist gist", error);
+    throw error;
   }
 }
 
 export async function getWaitlistCount(): Promise<number> {
-  const entries = await loadEntries();
-  return entries.length;
+  return enqueueWrite(async () => {
+    const entries = await loadEntries();
+    await writeLocalFiles(entries);
+    return entries.length;
+  });
 }
 
 export async function addToWaitlist(email: string): Promise<WaitlistResult> {
-  const normalized = email.trim().toLowerCase();
-  const entries = await loadEntries();
+  return enqueueWrite(async () => {
+    const normalized = email.trim().toLowerCase();
+    const entries = await loadEntries();
 
-  if (entries.some((entry) => entry.email === normalized)) {
-    const error = new Error("Duplicate email") as Error & { code?: string };
-    error.code = "DUPLICATE";
-    throw error;
-  }
+    if (entries.some((entry) => entry.email === normalized)) {
+      const error = new Error("Duplicate email") as Error & { code?: string };
+      error.code = "DUPLICATE";
+      throw error;
+    }
 
-  const joinedAt = new Date().toISOString();
-  const next = [...entries, { email: normalized, joinedAt }];
-  await persistEntries(next);
+    const joinedAt = new Date().toISOString();
+    const next = mergeEntries(entries, [{ email: normalized, joinedAt }]);
+    await persistEntries(next);
 
-  return { count: next.length, joinedAt };
+    return { count: next.length, joinedAt };
+  });
 }
 
 export function getWaitlistGistUrl(): string | null {

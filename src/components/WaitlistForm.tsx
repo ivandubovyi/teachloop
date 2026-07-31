@@ -121,19 +121,25 @@ export default function WaitlistForm() {
 
     async function loadCount() {
       try {
-        const res = await fetch("/api/waitlist");
+        const res = await fetch("/api/waitlist", { cache: "no-store" });
         const data = await res.json();
         if (!cancelled && typeof data.count === "number") {
           setCount(data.count);
         }
       } catch {
-        // Keep zero until a successful read or join.
+        // Keep previous count until a successful read or join.
       }
     }
 
     loadCount();
+    const interval = window.setInterval(loadCount, 15000);
+    const onFocus = () => loadCount();
+    window.addEventListener("focus", onFocus);
+
     return () => {
       cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
