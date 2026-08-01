@@ -2,7 +2,10 @@ import path from "path";
 import { promises as fs } from "fs";
 import ExcelJS from "exceljs";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const IS_PROD = process.env.NODE_ENV === "production";
+const DATA_DIR =
+  process.env.WAITLIST_DATA_DIR ||
+  (IS_PROD ? path.join("/tmp", "teachloop-waitlist") : path.join(process.cwd(), "data"));
 const WAITLIST_XLSX = path.join(DATA_DIR, "waitlist.xlsx");
 const WAITLIST_CSV = path.join(DATA_DIR, "waitlist.csv");
 const GIST_ID = process.env.WAITLIST_GIST_ID;
@@ -86,21 +89,30 @@ function mergeEntries(...groups: WaitlistEntry[][]): WaitlistEntry[] {
   );
 }
 
-async function writeLocalFiles(entries: WaitlistEntry[]): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(WAITLIST_CSV, toCsv(entries), "utf8");
+function gistConfigured(): boolean {
+  return Boolean(GIST_ID && GITHUB_TOKEN);
+}
 
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet("Waitlist");
-  sheet.columns = [
-    { header: "Email", key: "email", width: 36 },
-    { header: "Joined At", key: "joinedAt", width: 28 },
-  ];
-  sheet.getRow(1).font = { bold: true };
-  for (const entry of entries) {
-    sheet.addRow([entry.email, entry.joinedAt]);
+async function writeLocalFiles(entries: WaitlistEntry[]): Promise<void> {
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(WAITLIST_CSV, toCsv(entries), "utf8");
+
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Waitlist");
+    sheet.columns = [
+      { header: "Email", key: "email", width: 36 },
+      { header: "Joined At", key: "joinedAt", width: 28 },
+    ];
+    sheet.getRow(1).font = { bold: true };
+    for (const entry of entries) {
+      sheet.addRow([entry.email, entry.joinedAt]);
+    }
+    await workbook.xlsx.writeFile(WAITLIST_XLSX);
+  } catch (error) {
+    // Serverless filesystems are often read-only outside /tmp.
+    console.error("Local waitlist sheet write skipped", error);
   }
-  await workbook.xlsx.writeFile(WAITLIST_XLSX);
 }
 
 async function readLocalEntries(): Promise<WaitlistEntry[]> {
@@ -132,12 +144,10 @@ async function readLocalEntries(): Promise<WaitlistEntry[]> {
   }
 }
 
-function gistConfigured(): boolean {
-  return Boolean(GIST_ID && GITHUB_TOKEN);
-}
-
 async function fetchGistEntries(): Promise<WaitlistEntry[]> {
-  if (!gistConfigured()) return [];
+  if (!gistConfigured()) {
+    throw new Error("WAITLIST_GIST_ID and GITHUB_TOKEN are required");
+  }
 
   const res = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
     headers: {
@@ -161,7 +171,9 @@ async function fetchGistEntries(): Promise<WaitlistEntry[]> {
 }
 
 async function saveGistEntries(entries: WaitlistEntry[]): Promise<void> {
-  if (!gistConfigured()) return;
+  if (!gistConfigured()) {
+    throw new Error("WAITLIST_GIST_ID and GITHUB_TOKEN are required");
+  }
 
   const res = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
     method: "PATCH",
@@ -181,33 +193,27 @@ async function saveGistEntries(entries: WaitlistEntry[]): Promise<void> {
   });
 
   if (!res.ok) {
-    throw new Error(`Failed to update waitlist gist (${res.status})`);
+    const body = await res.text();
+    throw new Error(`Failed to update waitlist gist (${res.status}): ${body}`);
   }
 }
 
 async function loadEntries(): Promise<WaitlistEntry[]> {
-  const local = await readLocalEntries();
-
-  let remote: WaitlistEntry[] = [];
-  if (gistConfigured()) {
-    try {
-      remote = await fetchGistEntries();
-    } catch (error) {
-      console.error("Failed to read waitlist gist; using local sheet", error);
+  if (!gistConfigured()) {
+    if (IS_PROD) {
+      throw new Error("Waitlist storage is not configured");
     }
+    return readLocalEntries();
   }
 
-  return mergeEntries(local, remote);
+  const remote = await fetchGistEntries();
+  const local = await readLocalEntries();
+  return mergeEntries(remote, local);
 }
 
 async function persistEntries(entries: WaitlistEntry[]): Promise<void> {
+  await saveGistEntries(entries);
   await writeLocalFiles(entries);
-  try {
-    await saveGistEntries(entries);
-  } catch (error) {
-    console.error("Failed to sync waitlist gist", error);
-    throw error;
-  }
 }
 
 export async function getWaitlistCount(): Promise<number> {

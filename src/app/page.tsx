@@ -1,4 +1,5 @@
 import WaitlistForm from "@/components/WaitlistForm";
+import AmbientMotion from "@/components/AmbientMotion";
 import { BadgeStar, OrbitStar } from "@/components/StarIcon";
 
 const socials = [
@@ -92,6 +93,8 @@ export default function Home() {
         />
       </div>
 
+      <AmbientMotion />
+
       <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden">
         <div
           className="orbit-outer absolute rounded-full"
@@ -166,7 +169,7 @@ export default function Home() {
           }}
         >
           <div
-            className="flex shrink-0 items-center justify-center rounded-full"
+            className="badge-star-spin flex shrink-0 items-center justify-center rounded-full"
             style={{ width: 28, height: 28, background: "#ffffff" }}
           >
             <BadgeStar size={16} color="#101010" />
