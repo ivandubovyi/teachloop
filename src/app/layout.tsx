@@ -9,9 +9,9 @@ const body = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "TeachLoop — Join the waitlist",
+  title: "TeachLoop — An AI that you teach",
   description:
-    "TeachLoop is an AI that you teach — it doesn't teach you. Join the waitlist for early access.",
+    "TeachLoop is an AI that you teach — it doesn't teach you. Get started and join the waitlist.",
 };
 
 export default function RootLayout({
